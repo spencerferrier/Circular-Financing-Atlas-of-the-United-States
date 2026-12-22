@@ -1,8 +1,8 @@
 // Screens, cards, labels, the loop walk and the tour.
-import { Map3D, COLORS } from './map.js';
-import { KIND, DEFINE, legTitle, tour as tourStops } from './words.js';
+import { Map3D, COLORS } from './map.js?v=2';
+import { KIND, DEFINE, legTitle, tour as tourStops } from './words.js?v=2';
 
-const $ = i => document.getElementById(i), small = () => innerWidth <= 760, dark = () => S.night;
+const $ = i => document.getElementById(i), phone = matchMedia('(max-width:560px), (max-width:760px) and (min-height:521px)'), low = matchMedia('(max-height:520px)'), small = () => phone.matches, vw = () => map.w, vh = () => map.hpx, dark = () => S.night;
 const el = (tag, props = {}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) k.startsWith('on') ? n.addEventListener(k.slice(2), v) : k === 'style' ? n.style.cssText = v : k in n ? n[k] = v : n.setAttribute(k, v);
@@ -81,11 +81,12 @@ function foot() {
 }
 
 // --- camera moves ---
-function pads() { const p = { l: 0, r: 0, t: 56, b: small() ? 118 : 90 }; if (!$('card').hidden) small() ? p.b = innerHeight * .46 : p.r = 400; if (!$('tour').hidden) small() ? p.b = $('tour').offsetHeight + 10 : p.l = 440; map.pad = p; }
-function flyHome(o = {}) { pads(); const wide = innerWidth / innerHeight > .9; if (S.intro && !small()) map.pad.l = 180; map.go({ x: wide ? 26 : 8, z: 14, d: map.fit(wide ? 1010 : 1000, 560, .75), tilt: wide ? .78 : .5, az: 0, ...o }); }
+function pads() { const p = { l: 0, r: 0, t: 56, b: small() ? 118 : low.matches ? 72 : 90 }; if (!$('card').hidden) small() ? (p.b = vh() * .46, p.r = 48) : p.r = $('card').offsetWidth + 14; if (!$('tour').hidden) small() ? (p.b = $('tour').offsetHeight + 10, p.r = 48) : p.l = $('tour').offsetWidth + 20; map.pad = p;
+  document.body.style.setProperty('--over', `${small() ? p.b : 12}px`); }
+function flyHome(o = {}) { pads(); const wide = vw() / vh() > .9; if (S.intro && !small()) map.pad.l = 180; map.go({ x: wide ? 26 : 8, z: 14, d: map.fit(wide ? 1010 : 1000, 560, .75), tilt: wide ? .78 : .5, az: 0, ...o }); }
 function flyLoop(n, o = {}) {
   pads(); const r = rings[n], xs = r.pins.map(s => s.X), x0 = Math.min(r.c[0] - 150, ...xs), x1 = Math.max(r.c[0] + 150, ...xs), tilt = small() ? 1.02 : 1.1, w = (x1 - x0) * 1.12 + 60, { l, r: R, t, b } = map.pad;
-  const needH = 300 + (r.pins.length ? Math.max(0, ...r.pins.map(s => s.Z - r.c[1])) * .5 : 0), k = 2 * Math.tan(17 * Math.PI / 180), d = Math.max(w / (k * innerWidth / innerHeight * Math.max(innerWidth - l - R, 200) / innerWidth), needH / (k * Math.max(innerHeight - t - b, 180) / innerHeight));
+  const needH = 300 + (r.pins.length ? Math.max(0, ...r.pins.map(s => s.Z - r.c[1])) * .5 : 0), k = 2 * Math.tan(17 * Math.PI / 180), d = Math.max(w / (k * vw() / vh() * Math.max(vw() - l - R, 200) / vw()), needH / (k * Math.max(vh() - t - b, 180) / vh()));
   map.go({ x: (x0 + x1) / 2, y: 92, z: r.c[1], d: Math.min(d, 1700), tilt, az: 0, drift: .012, ...o });
 }
 function flyTo(pts, o = {}) { pads(); const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs), tilt = o.tilt ?? .86; map.go({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, d: Math.max(map.fit((x1 - x0) * 1.2 + 110, (z1 - z0) * 1.2 + 110, tilt), 230), tilt, az: 0, ...o }); }
@@ -151,6 +152,8 @@ function openState(name) {
 }
 function openHub(name, ids) { card(el('h2', {}, name), el('p', { className: 'sub' }, `${ids.length} companies with money at these campuses`), ids.map(i => row(firm(i).n, '', [firm(i).role, firm(i).city].filter(Boolean).join(', '), () => openFirm(i)))); flyKeep(); }
 const flyKeep = () => { pads(); };
+/** Frames the current view again, for example after a phone is turned on its side. */
+function reframe() { const v = S.view, t = S.tour >= 0 && stops[S.tour]; if (v.k === 'loop') flyLoop(v.id); else if (v.k === 'site') v.near ? flyNear(v.id) : flySite(v.id, t ? { drift: .012 } : undefined); else if (v.k === 'firm') { const p = place(v.id), at = S.d.lines.filter(l => l.f === v.id).map(l => [byId[l.s].X, byId[l.s].Z]); at.length && p ? flyTo([p, ...at]) : flyHome(); } else if (v.k === 'state') flyTo(v.ids.map(i => [byId[i].X, byId[i].Z])); else flyHome(); }
 
 // --- walking a loop, and the tour. Both use the same panel. ---
 function panel(parts, dots, prev, nxt, end) {
@@ -248,14 +251,16 @@ function layLabels() {
     const tries = l.cls === 'leg' ? [0] : l.up ? [-h / 2 - 11, h / 2 + 12] : [0]; let at = null, sx = 0;
     find: for (const dx of l.cls === 'leg' ? [0] : [0, -34, 34, -70, 70]) for (const off of tries) { const b = [q[0] + dx - w / 2, q[1] + off - h / 2, q[0] + dx + w / 2, q[1] + off + h / 2]; if (b[0] < 3 || b[2] > map.w - 3 || b[1] < 3 || b[3] > map.hpx - 3 || used.some(u => u[0] < b[2] && u[2] > b[0] && u[1] < b[3] && u[3] > b[1])) continue; used.push(b); at = off; sx = dx; break find; }
     if (at === null) continue; keep.add(l.key); let e = live.get(l.key);
-    if (!e) { const n = el('div'); $('labels').append(n); live.set(l.key, e = { n }); n.addEventListener('click', () => e.l.hit?.()); }
-    const t = `${l.b}|${l.i}`; if (e.t !== t) { e.t = t; e.n.replaceChildren(...[l.b && el('b', {}, l.b), l.i && el('i', {}, l.i)].filter(Boolean)); } e.l = l; e.off = at; e.dx = sx; e.n.className = `${l.cls} ${l.hit ? 'hitl' : ''} ${e.n.classList.contains('on') ? 'on' : ''}`; e.gone = false; requestAnimationFrame(() => e.gone || e.n.classList.add('on'));
+    if (!e) { const n = el('div'); $('labels').append(n); live.set(l.key, e = { n }); }
+    const t = `${l.b}|${l.i}`; if (e.t !== t) { e.t = t; e.n.replaceChildren(...[l.b && el('b', {}, l.b), l.i && el('i', {}, l.i)].filter(Boolean)); } e.l = l; e.off = at; e.dx = sx; e.n.className = `${l.cls} ${e.n.classList.contains('on') ? 'on' : ''}`; e.gone = false; requestAnimationFrame(() => e.gone || e.n.classList.add('on'));
   }
   for (const [k, e] of live) if (!keep.has(k)) { if (e.gone) { e.n.remove(); live.delete(k); } else { e.gone = true; e.n.classList.remove('on'); } }
 }
 function moveLabels() { for (const e of live.values()) { const p = e.l.cls === 'site' ? [e.l.p[0], map.top(byId[e.l.key.slice(1)]), e.l.p[2]] : e.l.p, q = map.screen(...p); e.n.style.transform = q ? `translate(${(q[0] + e.dx).toFixed(1)}px,${(q[1] + e.off).toFixed(1)}px) translate(-50%,-50%)` : 'translate(-999px,-999px)'; } }
 
 // --- pointing at things ---
+/** The label under a point. Labels let touches through to the map, so that a pinch can start on one. */
+function labelAt(x, y) { for (const e of live.values()) { if (!e.l.hit || e.gone) continue; const b = e.n.getBoundingClientRect(); if (x > b.left - 4 && x < b.right + 4 && y > b.top - 4 && y < b.bottom + 4) return e.l; } }
 function pick(x, y, r) {
   let best = r, hit = null; const v = S.view;
   for (const s of S.d.sites) { const a = map.screen(s.X, map.ground(s.X, s.Z), s.Z), b = map.screen(s.X, map.top(s), s.Z); if (!a || !b) continue; const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.min(1, Math.max(0, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) - 4; if (d < best) { best = d; hit = { s }; } }
@@ -275,10 +280,12 @@ function act(h, x, y, touch) {
 }
 
 function bind() {
-  const c = $('map'); let down = null, t0 = 0;
-  c.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, performance.now()]; $('tip').hidden = true; });
-  c.addEventListener('pointerup', e => { if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 7 || performance.now() - down[2] > 600 || S.intro) return; const h = pick(e.clientX, e.clientY, e.pointerType === 'mouse' ? 7 : 18); $('tip').hidden = true; if (h) act(h); else { panels(); if (S.view.k !== 'home' && S.tour < 0 && !S.walk) home(); } });
-  c.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse' || e.buttons || S.intro || performance.now() - t0 < 45) return; t0 = performance.now(); const h = pick(e.clientX, e.clientY, 6); c.classList.toggle('hit', !!h); h ? tip(h, e.clientX, e.clientY) : $('tip').hidden = true; });
+  const c = $('map'); let down = null, t0 = 0, wait = 0; const touching = new Set();
+  c.addEventListener('pointerdown', e => { clearTimeout(wait); if (e.isPrimary) touching.clear(); touching.add(e.pointerId); down = touching.size === 1 ? [e.clientX, e.clientY, performance.now()] : null; $('tip').hidden = true; });
+  c.addEventListener('pointercancel', e => { touching.delete(e.pointerId); down = null; });
+  c.addEventListener('pointerup', e => { const alone = touching.size === 1; touching.delete(e.pointerId); if (!down || !alone || e.button > 0 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 7 || performance.now() - down[2] > 600 || S.intro) return; const l = labelAt(e.clientX, e.clientY); if (l) return l.hit(); const h = pick(e.clientX, e.clientY, e.pointerType === 'mouse' ? 7 : 18); $('tip').hidden = true; if (h) act(h, e.clientX, e.clientY, e.pointerType !== 'mouse');
+    else { panels(); wait = setTimeout(() => { if (S.view.k !== 'home' && S.tour < 0 && !S.walk) home(); }, 320); } }); // the wait leaves room for a double tap, which zooms
+  c.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse' || e.buttons || S.intro || performance.now() - t0 < 45) return; t0 = performance.now(); if (labelAt(e.clientX, e.clientY)) { c.classList.add('hit'); $('tip').hidden = true; return; } const h = pick(e.clientX, e.clientY, 6); c.classList.toggle('hit', !!h); h ? tip(h, e.clientX, e.clientY) : $('tip').hidden = true; });
   c.addEventListener('pointerleave', () => { $('tip').hidden = true; });
   $('home').onclick = () => { if (S.intro) return; endWalk(); panels(); home(); };
   $('i-tour').onclick = $('b-tour').onclick = () => goTour(0); $('i-map').onclick = () => { intro(false); home(); };
@@ -291,7 +298,9 @@ function bind() {
     if (e.key === 'Escape') { if (document.body.classList.contains('paneled')) panels(); else if (S.walk) openLoop(S.walk[0]); else if (S.tour >= 0) { endWalk(); home(); } else if (!$('card').hidden) home(); }
     if (e.key === '/' && !S.intro && !/input/i.test(e.target.tagName)) { e.preventDefault(); if ($('search').hidden) $('b-search').click(); }
   });
-  addEventListener('resize', () => { map.resize(); pads(); next = 0; }); addEventListener('hashchange', route); map.onUser = () => { $('tip').hidden = true; };
+  let wide = map.w, turned = 0; new ResizeObserver(() => { map.resize(); pads(); next = 0; if (Math.abs(map.w - wide) > 60) { wide = map.w; clearTimeout(turned); turned = setTimeout(reframe, 150); } }).observe(c);
+  // If the page itself still gets enlarged (an accessibility gesture, or a field taking focus), let the browser's own pinch work on the map, so there is always a way back.
+  const vv = window.visualViewport; if (vv) { const see = () => document.documentElement.classList.toggle('enlarged', vv.scale > 1.02); vv.addEventListener('resize', see); see(); } addEventListener('hashchange', route); map.onUser = () => { $('tip').hidden = true; };
 }
 function route() {
   const h = decodeURIComponent(location.hash.slice(1)); if (!h) return false; const n = h.match(/^loop-(\d+)$/), f = h.match(/^company-(\w+)$/);

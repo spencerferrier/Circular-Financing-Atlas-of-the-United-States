@@ -167,9 +167,10 @@ export class Map3D {
     const a = this.v.az; this.to = { x: 0, y: 0, z: 0, d: 700, tilt: .8, az: 0, ...o }; delete this.to.drift; this.drift = calm ? 0 : o.drift || 0;
     while (this.to.az - a > Math.PI) this.to.az -= 2 * Math.PI; while (a - this.to.az > Math.PI) this.to.az += 2 * Math.PI;
     if (now || calm) this.v = { ...this.to };
+    this.far = Math.max(1900, this.far || 0, this.to.d); // a tall phone needs to stand farther back to see the whole country
     this.from = { ...this.v }; this.t = 0; this.secs = clamp(1.1 + Math.abs(Math.log(this.to.d / this.v.d)) * .5 + Math.hypot(this.to.x - this.v.x, this.to.z - this.v.z) / 420, 1.1, 2.8);
   }
-  nudge(o) { Object.assign(this.to, this.t < 1 ? {} : this.v, o); this.to.d = clamp(this.to.d, 9, 1900); this.to.tilt = clamp(this.to.tilt, .02, 1.42); this.from = { ...this.v }; this.t = 0; this.secs = .35; this.drift = 0; }
+  nudge(o) { Object.assign(this.to, this.t < 1 ? {} : this.v, o); this.to.d = clamp(this.to.d, 9, this.far); this.to.tilt = clamp(this.to.tilt, .02, 1.42); this.from = { ...this.v }; this.t = 0; this.secs = .35; this.drift = 0; }
   #controls() {
     const c = this.canvas, pts = new Map(); let last = null;
     const pan = (dx, dy) => {
@@ -177,21 +178,33 @@ export class Map3D {
       v.x = clamp(v.x - dx * k * q + f * s, -560, 560); v.z = clamp(v.z - dx * k * s - f * q, -360, 380);
     };
     const hold = () => { this.t = 1; this.drift = 0; this.onUser?.(); };
+    // Zoom keeping the ground under a screen point where it is. f above 1 comes closer.
+    const zoomAt = (f, x, y) => { const v = this.v, a = this.unproject(x, y), d = clamp(v.d / f, 9, this.far), r = d / v.d; v.d = d; if (a && r < 1.6) { v.x = clamp(a[0] + (v.x - a[0]) * r, -560, 560); v.z = clamp(a[1] + (v.z - a[1]) * r, -360, 380); } };
+    const turn = (dx, dy) => { const v = this.v; v.az -= dx * .005; v.tilt = clamp(v.tilt - dy * .005, .02, 1.42); };
+    const drop = e => { pts.delete(e.pointerId); last = null; mode = null; }, enlarged = () => (window.visualViewport?.scale || 1) > 1.02;
+    let mode = null, start = null;
     c.addEventListener('contextmenu', e => e.preventDefault());
-    c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); last = null; });
+    c.addEventListener('pointerdown', e => { if (e.isPrimary) pts.clear(); try { c.setPointerCapture(e.pointerId); } catch { } pts.set(e.pointerId, [e.clientX, e.clientY]); last = null; mode = null; start = null; });
     c.addEventListener('pointermove', e => {
-      if (!pts.has(e.pointerId)) return; const p = pts.get(e.pointerId), dx = e.clientX - p[0], dy = e.clientY - p[1]; if (!dx && !dy) return; pts.set(e.pointerId, [e.clientX, e.clientY]); hold(); const v = this.v;
-      if (pts.size === 1) { if (e.buttons & 2 || e.ctrlKey || e.shiftKey) { v.az -= dx * .005; v.tilt = clamp(v.tilt - dy * .005, .02, 1.42); } else pan(dx, dy); }
+      if (!pts.has(e.pointerId) || enlarged()) return; const p = pts.get(e.pointerId), dx = e.clientX - p[0], dy = e.clientY - p[1]; if (!dx && !dy) return; pts.set(e.pointerId, [e.clientX, e.clientY]); hold();
+      if (pts.size === 1) { if (e.buttons & 2 || e.ctrlKey || e.shiftKey) turn(dx, dy); else pan(dx, dy); }
       else if (pts.size === 2) {
-        const [a, b] = [...pts.values()], now = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), g: Math.atan2(b[1] - a[1], b[0] - a[0]), y: (a[1] + b[1]) / 2, x: (a[0] + b[0]) / 2 };
-        if (last) { v.d = clamp(v.d * last.d / Math.max(now.d, 1), 9, 1900); let g = now.g - last.g; if (Math.abs(g) < 1) v.az -= g; if (Math.abs(now.d - last.d) < 3) v.tilt = clamp(v.tilt - (now.y - last.y) * .005, .02, 1.42); pan(now.x - last.x, 0); } last = now;
+        const [a, b] = [...pts.values()], now = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), g: Math.atan2(b[1] - a[1], b[0] - a[0]), y: (a[1] + b[1]) / 2, x: (a[0] + b[0]) / 2, a: [...a], b: [...b] }; start ??= now;
+        // Two fingers sliding up or down together tilt the map. Anything else zooms, turns and moves it. The first 14 pixels decide.
+        if (!mode) { const u = [a[0] - start.a[0], a[1] - start.a[1]], w = [b[0] - start.b[0], b[1] - start.b[1]], far = Math.max(Math.hypot(...u), Math.hypot(...w)); if (far < 14) return; last = start; mode = u[1] * w[1] > 0 && Math.min(Math.abs(u[1]), Math.abs(w[1])) > 5 && Math.abs(now.d - start.d) < 9 ? 'tilt' : 'pinch'; }
+        if (last && mode === 'tilt') turn(0, now.y - last.y);
+        else if (last) { let g = now.g - last.g; if (g > Math.PI) g -= 2 * Math.PI; if (g < -Math.PI) g += 2 * Math.PI; zoomAt(now.d / Math.max(last.d, 1), last.x, last.y); if (Math.abs(g) < 1) this.v.az -= g; pan(now.x - last.x, now.y - last.y); }
+        last = now;
       }
     });
-    for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, e => { pts.delete(e.pointerId); last = null; });
-    c.addEventListener('wheel', e => {
-      e.preventDefault(); hold(); const v = this.v, k = Math.exp(clamp(e.deltaY * (e.deltaMode ? 16 : 1), -160, 160) * .0016), a = this.unproject(e.clientX, e.clientY), d = clamp(v.d * k, 9, 1900), r = d / v.d; v.d = d;
-      if (a && r < 1) { v.x = clamp(a[0] + (v.x - a[0]) * r, -560, 560); v.z = clamp(a[1] + (v.z - a[1]) * r, -360, 380); }
-    }, { passive: false });
+    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) c.addEventListener(n, drop);
+    c.addEventListener('dblclick', e => { e.preventDefault(); const a = this.unproject(e.clientX, e.clientY), f = e.shiftKey ? 1.8 : .55; this.nudge({ d: this.v.d * f, ...(a && f < 1 ? { x: clamp(a[0] + (this.v.x - a[0]) * f, -560, 560), z: clamp(a[1] + (this.v.z - a[1]) * f, -360, 380) } : {}) }); this.onUser?.(); });
+    // A trackpad pinch arrives as a wheel with ctrlKey set (Chrome, Edge, Firefox) or as gesture events (Safari).
+    // Both are caught for the whole page, because over a label or a panel the browser would enlarge the page itself.
+    const wheel = e => { if (enlarged()) return; e.preventDefault(); hold(); const d = clamp(e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1), -160, 160); zoomAt(Math.exp(-d * (e.ctrlKey && Math.abs(d) < 50 ? .01 : .0016)), e.clientX, e.clientY); };
+    c.addEventListener('wheel', wheel, { passive: false }); document.addEventListener('wheel', e => { if (e.ctrlKey && e.target !== c) wheel(e); }, { passive: false });
+    let g0 = 1; document.addEventListener('gesturestart', e => { if (enlarged()) return; e.preventDefault(); g0 = 1; }, { passive: false });
+    document.addEventListener('gesturechange', e => { if (enlarged()) return; e.preventDefault(); if (!pts.size && !matchMedia('(pointer:coarse)').matches) { hold(); zoomAt(e.scale / g0, e.clientX, e.clientY); g0 = e.scale; } }, { passive: false });
     addEventListener('keydown', e => {
       if (/input|select|textarea/i.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey || this.locked) return; const v = this.v, s = v.d * .12, q = Math.cos(v.az), n = Math.sin(v.az);
       const m = { ArrowLeft: { x: v.x - s * q, z: v.z - s * n }, ArrowRight: { x: v.x + s * q, z: v.z + s * n }, ArrowUp: { x: v.x + s * n, z: v.z - s * q }, ArrowDown: { x: v.x - s * n, z: v.z + s * q }, '+': { d: v.d * .75 }, '=': { d: v.d * .75 }, '-': { d: v.d * 1.33 }, q: { az: v.az - .3 }, e: { az: v.az + .3 }, r: { tilt: v.tilt - .15 }, f: { tilt: v.tilt + .15 } }[e.key];
@@ -199,7 +212,8 @@ export class Map3D {
     });
   }
   resize() {
-    const w = this.w = innerWidth, h = this.hpx = innerHeight, r = Math.min(devicePixelRatio || 1, 2); this.gl.setPixelRatio(r); this.gl.setSize(w, h, false); this.cam.aspect = w / h; this.u.uRes.value.set(w * r, h * r); this.u.uPx.value = r;
+    const w = this.w = this.canvas.clientWidth || innerWidth, h = this.hpx = this.canvas.clientHeight || innerHeight, // not innerWidth: phones change that when the page itself is enlarged
+       r = Math.min(devicePixelRatio || 1, 2); this.gl.setPixelRatio(r); this.gl.setSize(w, h, false); this.cam.aspect = w / h; this.u.uRes.value.set(w * r, h * r); this.u.uPx.value = r;
   }
   step(dt, time) {
     const u = this.u, v = this.v; if (this.t < 1) { this.t = Math.min(1, this.t + dt / this.secs); const k = this.t < .5 ? 4 * this.t ** 3 : 1 - (-2 * this.t + 2) ** 3 / 2; for (const n of ['x', 'y', 'z', 'tilt', 'az']) v[n] = mix(this.from[n], this.to[n], k); v.d = Math.exp(mix(Math.log(this.from.d), Math.log(this.to.d), k)); }
